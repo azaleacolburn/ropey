@@ -10,25 +10,25 @@ const MAX_LEN: usize = tree::MAX_CHILDREN;
 
 /// A fixed-capacity vec of child Arc-pointers and child metadata.
 ///
-/// The unsafe guts of this are implemented in NodeChildrenInternal
+/// The unsafe guts of this are implemented in `NodeChildrenInternal`
 /// lower down in this file.
 #[derive(Clone)]
 #[repr(C)]
-pub(crate) struct NodeChildren(inner::NodeChildrenInternal);
+pub struct NodeChildren(inner::NodeChildrenInternal);
 
 impl NodeChildren {
     /// Creates a new empty array.
-    pub fn new() -> Self {
-        NodeChildren(inner::NodeChildrenInternal::new())
+    pub const fn new() -> Self {
+        Self(inner::NodeChildrenInternal::new())
     }
 
     /// Current length of the array.
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.0.len() as usize
     }
 
     /// Returns whether the array is full or not.
-    pub fn is_full(&self) -> bool {
+    pub const fn is_full(&self) -> bool {
         self.len() == MAX_LEN
     }
 
@@ -67,7 +67,7 @@ impl NodeChildren {
     ///
     /// Increases length by one.  Panics if already full.
     pub fn push(&mut self, item: (TextInfo, Arc<Node>)) {
-        self.0.push(item)
+        self.0.push(item);
     }
 
     /// Pushes an element onto the end of the array, and then splits it in half,
@@ -135,11 +135,11 @@ impl NodeChildren {
             self.remove(idx2);
             self.update_child_info(idx1);
             return true;
-        } else {
-            self.update_child_info(idx1);
-            self.update_child_info(idx2);
-            return false;
         }
+
+        self.update_child_info(idx1);
+        self.update_child_info(idx2);
+        return false;
     }
 
     /// Equi-distributes the children between the two child arrays,
@@ -207,7 +207,7 @@ impl NodeChildren {
     /// Increases length by one.  Panics if already full.  Preserves ordering
     /// of the other items.
     pub fn insert(&mut self, idx: usize, item: (TextInfo, Arc<Node>)) {
-        self.0.insert(idx, item)
+        self.0.insert(idx, item);
     }
 
     /// Inserts an element into a the array, and then splits it in half, returning
@@ -241,7 +241,7 @@ impl NodeChildren {
     pub fn split_off(&mut self, idx: usize) -> Self {
         assert!(idx <= self.len());
 
-        let mut other = NodeChildren::new();
+        let mut other = Self::new();
         let count = self.len() - idx;
         for _ in 0..count {
             other.push(self.remove(idx));
@@ -309,7 +309,7 @@ impl NodeChildren {
 
         let mut accum = TextInfo::new();
         let mut idx = 0;
-        for info in self.info()[0..(self.len() - 1)].iter() {
+        for info in &self.info()[0..(self.len() - 1)] {
             let next_accum = accum + *info;
             if pred(accum, next_accum) {
                 break;
@@ -374,7 +374,7 @@ impl NodeChildren {
     /// Same as `search_char_idx()` above, except that it only calulates the
     /// left-side-accumulated _char_ index rather than the full text info.
     ///
-    /// Return is (child_index, left_acc_char_index)
+    /// Return is (`child_index`, `left_acc_char_index`)
     ///
     /// One-past-the end is valid, and will return the last child.
     #[inline(always)]
@@ -383,7 +383,7 @@ impl NodeChildren {
 
         let mut accum_char_idx = 0;
         let mut idx = 0;
-        for info in self.info()[0..(self.len() - 1)].iter() {
+        for info in &self.info()[0..(self.len() - 1)] {
             let next_accum = accum_char_idx + info.chars as usize;
             if char_idx < next_accum {
                 break;
@@ -424,8 +424,8 @@ impl NodeChildren {
     ///
     /// Return is:
     /// (
-    ///     (left_node_index, left_acc_left_side_char_index),
-    ///     (right_node_index, right_acc_left_side_char_index),
+    ///     (`left_node_index`, `left_acc_left_side_char_index`),
+    ///     (`right_node_index`, `right_acc_left_side_char_index`),
     /// )
     ///
     /// One-past-the end is valid, and corresponds to the last child.
@@ -442,7 +442,7 @@ impl NodeChildren {
         let mut idx = 0;
 
         // Find left child and info
-        for info in self.info()[..(self.len() - 1)].iter() {
+        for info in &self.info()[..(self.len() - 1)] {
             let next_accum = accum_char_idx + info.chars as usize;
             if start_idx < next_accum {
                 break;
@@ -454,7 +454,7 @@ impl NodeChildren {
         let l_acc_info = accum_char_idx;
 
         // Find right child and info
-        for info in self.info()[idx..(self.len() - 1)].iter() {
+        for info in &self.info()[idx..(self.len() - 1)] {
             let next_accum = accum_char_idx + info.chars as usize;
             if end_idx <= next_accum {
                 break;
@@ -495,10 +495,10 @@ impl fmt::Debug for NodeChildren {
 
 //===========================================================================
 
-/// The unsafe guts of NodeChildren, exposed through a safe API.
+/// The unsafe guts of `NodeChildren`, exposed through a safe API.
 ///
 /// Try to keep this as small as possible, and implement functionality on
-/// NodeChildren via the safe APIs whenever possible.
+/// `NodeChildren` via the safe APIs whenever possible.
 ///
 /// It's split out this way because it was too easy to accidentally access the
 /// fixed size arrays directly, leading to memory-unsafety bugs when accidentally
@@ -515,7 +515,7 @@ mod inner {
     /// it actually containts _two_ arrays rather than just one, but which
     /// share a length.
     #[repr(C)]
-    pub(crate) struct NodeChildrenInternal {
+    pub struct NodeChildrenInternal {
         /// An array of the child nodes.
         /// INVARIANT: The nodes from 0..len must be initialized
         nodes: [MaybeUninit<Arc<Node>>; MAX_LEN],
@@ -528,10 +528,10 @@ mod inner {
     impl NodeChildrenInternal {
         /// Creates a new empty array.
         #[inline(always)]
-        pub fn new() -> NodeChildrenInternal {
+        pub const fn new() -> Self {
             // SAFETY: Uninit data is valid for arrays of MaybeUninit.
             // len is zero, so it's ok for all of them to be uninit
-            NodeChildrenInternal {
+            Self {
                 nodes: unsafe { MaybeUninit::uninit().assume_init() },
                 info: unsafe { MaybeUninit::uninit().assume_init() },
                 len: 0,
@@ -540,7 +540,7 @@ mod inner {
 
         /// Current length of the array.
         #[inline(always)]
-        pub fn len(&self) -> usize {
+        pub const fn len(&self) -> usize {
             self.len as usize
         }
 
@@ -686,9 +686,9 @@ mod inner {
     }
 
     impl Clone for NodeChildrenInternal {
-        fn clone(&self) -> NodeChildrenInternal {
+        fn clone(&self) -> Self {
             // Create an empty NodeChildrenInternal first, then fill it
-            let mut clone_array = NodeChildrenInternal::new();
+            let mut clone_array = Self::new();
 
             // Copy nodes... carefully.
             for (clone_arc, arc) in Iterator::zip(

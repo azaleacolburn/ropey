@@ -88,7 +88,7 @@ pub struct Bytes<'a> {
     is_reversed: bool,
 }
 
-impl<'a> Bytes<'a> {
+impl Bytes<'_> {
     pub(crate) fn new(node: &Arc<Node>) -> Bytes<'_> {
         let mut chunk_iter = Chunks::new(node);
         let cur_chunk = if let Some(chunk) = chunk_iter.next() {
@@ -207,7 +207,7 @@ impl<'a> Bytes<'a> {
     /// ```
     #[inline]
     #[must_use]
-    pub fn reversed(mut self) -> Bytes<'a> {
+    pub fn reversed(mut self) -> Self {
         self.reverse();
         self
     }
@@ -217,10 +217,10 @@ impl<'a> Bytes<'a> {
     /// Runs in amortized O(1) time and worst-case O(log N) time.
     #[inline(always)]
     pub fn prev(&mut self) -> Option<u8> {
-        if !self.is_reversed {
-            self.prev_impl()
-        } else {
+        if self.is_reversed {
             self.next_impl()
+        } else {
+            self.prev_impl()
         }
     }
 
@@ -274,7 +274,7 @@ impl<'a> Bytes<'a> {
     }
 }
 
-impl<'a> Iterator for Bytes<'a> {
+impl Iterator for Bytes<'_> {
     type Item = u8;
 
     /// Advances the iterator forward and returns the next value.
@@ -282,24 +282,24 @@ impl<'a> Iterator for Bytes<'a> {
     /// Runs in amortized O(1) time and worst-case O(log N) time.
     #[inline(always)]
     fn next(&mut self) -> Option<u8> {
-        if !self.is_reversed {
-            self.next_impl()
-        } else {
+        if self.is_reversed {
             self.prev_impl()
+        } else {
+            self.next_impl()
         }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = if !self.is_reversed {
-            self.bytes_remaining
-        } else {
+        let remaining = if self.is_reversed {
             self.bytes_total - self.bytes_remaining
+        } else {
+            self.bytes_remaining
         };
         (remaining, Some(remaining))
     }
 }
 
-impl<'a> ExactSizeIterator for Bytes<'a> {}
+impl ExactSizeIterator for Bytes<'_> {}
 
 //==========================================================
 
@@ -315,7 +315,7 @@ pub struct Chars<'a> {
     is_reversed: bool,
 }
 
-impl<'a> Chars<'a> {
+impl Chars<'_> {
     pub(crate) fn new(node: &Arc<Node>) -> Chars<'_> {
         let mut chunk_iter = Chunks::new(node);
         let cur_chunk = if let Some(chunk) = chunk_iter.next() {
@@ -437,7 +437,7 @@ impl<'a> Chars<'a> {
     /// }
     #[inline]
     #[must_use]
-    pub fn reversed(mut self) -> Chars<'a> {
+    pub fn reversed(mut self) -> Self {
         self.reverse();
         self
     }
@@ -447,10 +447,10 @@ impl<'a> Chars<'a> {
     /// Runs in amortized O(1) time and worst-case O(log N) time.
     #[inline(always)]
     pub fn prev(&mut self) -> Option<char> {
-        if !self.is_reversed {
-            self.prev_impl()
-        } else {
+        if self.is_reversed {
             self.next_impl()
+        } else {
+            self.prev_impl()
         }
     }
 
@@ -512,7 +512,7 @@ impl<'a> Chars<'a> {
     }
 }
 
-impl<'a> Iterator for Chars<'a> {
+impl Iterator for Chars<'_> {
     type Item = char;
 
     /// Advances the iterator forward and returns the next value.
@@ -520,24 +520,24 @@ impl<'a> Iterator for Chars<'a> {
     /// Runs in amortized O(1) time and worst-case O(log N) time.
     #[inline(always)]
     fn next(&mut self) -> Option<char> {
-        if !self.is_reversed {
-            self.next_impl()
-        } else {
+        if self.is_reversed {
             self.prev_impl()
+        } else {
+            self.next_impl()
         }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = if !self.is_reversed {
-            self.chars_remaining
-        } else {
+        let remaining = if self.is_reversed {
             self.chars_total - self.chars_remaining
+        } else {
+            self.chars_remaining
         };
         (remaining, Some(remaining))
     }
 }
 
-impl<'a> ExactSizeIterator for Chars<'a> {}
+impl ExactSizeIterator for Chars<'_> {}
 
 //==========================================================
 
@@ -696,12 +696,13 @@ impl<'a> Lines<'a> {
     ///
     /// This is only exposed publicly for use in property testing.
     #[doc(hidden)]
+    #[must_use]
     pub fn from_str_pt(text: &str) -> Lines<'_> {
         let line_count = byte_to_line_idx(text, text.len()) + 1;
         Lines::from_str(text, line_count)
     }
 
-    pub(crate) fn from_str(text: &str, lines: usize) -> Lines<'_> {
+    pub(crate) const fn from_str(text: &str, lines: usize) -> Lines<'_> {
         Lines {
             iter: LinesEnum::Light,
             is_reversed: false,
@@ -747,7 +748,7 @@ impl<'a> Lines<'a> {
     /// }
     #[inline]
     #[must_use]
-    pub fn reversed(mut self) -> Lines<'a> {
+    pub fn reversed(mut self) -> Self {
         self.reverse();
         self
     }
@@ -829,7 +830,7 @@ impl<'a> Lines<'a> {
                         text: chunk_line,
                         char_count: count_chars(chunk_line) as Count,
                         utf16_surrogate_count: count_utf16_surrogates(chunk_line) as Count,
-                        line_break_count: ends_with_line_break as Count,
+                        line_break_count: Count::from(ends_with_line_break),
                     }));
                 }
 
@@ -1036,7 +1037,7 @@ impl<'a> Lines<'a> {
                     let ends_with_line_break = ends_with_line_break(&head[..line_len]);
                     *at_end = !ends_with_line_break;
                     // Reached end of the text, so no need to advance.
-                    (true, ends_with_line_break as u64)
+                    (true, u64::from(ends_with_line_break))
                 } else {
                     // Iterator is not yet exhausted, so advance to the next chunk
                     // if we've reached the chunk boundary and the last character
@@ -1171,7 +1172,7 @@ impl<'a> Lines<'a> {
                                 bytes: tail_len as Count,
                                 chars: line_tail_chars,
                                 utf16_surrogates: line_tail_surrogates,
-                                line_breaks: tail_ends_with_newline as Count,
+                                line_breaks: Count::from(tail_ends_with_newline),
                             },
                     }
                 } else {
@@ -1179,7 +1180,7 @@ impl<'a> Lines<'a> {
                         text: line_tail,
                         char_count: line_tail_chars,
                         utf16_surrogate_count: line_tail_surrogates,
-                        line_break_count: tail_ends_with_newline as Count,
+                        line_break_count: Count::from(tail_ends_with_newline),
                     }
                 };
 
@@ -1383,20 +1384,20 @@ impl<'a> Chunks<'a> {
                     count_chars(text),
                     byte_to_line_idx(text, text.len()),
                 );
-            } else {
-                return (
-                    Chunks {
-                        iter: ChunksEnum::Light {
-                            text: text,
-                            is_end: false,
-                        },
-                        is_reversed: false,
-                    },
-                    0,
-                    0,
-                    0,
-                );
             }
+
+            return (
+                Chunks {
+                    iter: ChunksEnum::Light {
+                        text: text,
+                        is_end: false,
+                    },
+                    is_reversed: false,
+                },
+                0,
+                0,
+                0,
+            );
         }
 
         // Create and populate the node stack, and determine the char index
@@ -1498,7 +1499,7 @@ impl<'a> Chunks<'a> {
         )
     }
 
-    pub(crate) fn from_str(text: &str, at_end: bool) -> Chunks<'_> {
+    pub(crate) const fn from_str(text: &str, at_end: bool) -> Chunks<'_> {
         Chunks {
             iter: ChunksEnum::Light {
                 text: text,
@@ -1531,7 +1532,7 @@ impl<'a> Chunks<'a> {
     /// }
     #[inline]
     #[must_use]
-    pub fn reversed(mut self) -> Chunks<'a> {
+    pub fn reversed(mut self) -> Self {
         self.reverse();
         self
     }
@@ -1541,10 +1542,10 @@ impl<'a> Chunks<'a> {
     /// Runs in amortized O(1) time and worst-case O(log N) time.
     #[inline(always)]
     pub fn prev(&mut self) -> Option<&'a str> {
-        if !self.is_reversed {
-            self.prev_impl()
-        } else {
+        if self.is_reversed {
             self.next_impl()
+        } else {
+            self.prev_impl()
         }
     }
 
@@ -1569,9 +1570,9 @@ impl<'a> Chunks<'a> {
                     while node_stack[stack_idx].1 == 0 {
                         if stack_idx == 0 {
                             return None;
-                        } else {
-                            stack_idx -= 1;
                         }
+
+                        stack_idx -= 1;
                     }
                     node_stack[stack_idx].1 -= 1;
                     while stack_idx < (node_stack.len() - 1) {
@@ -1614,10 +1615,10 @@ impl<'a> Chunks<'a> {
             } => {
                 if !*is_end || text.is_empty() {
                     return None;
-                } else {
-                    *is_end = false;
-                    return Some(text);
                 }
+
+                *is_end = false;
+                return Some(text);
             }
         }
     }
@@ -1643,9 +1644,9 @@ impl<'a> Chunks<'a> {
                     while node_stack[stack_idx].1 >= (node_stack[stack_idx].0.child_count() - 1) {
                         if stack_idx == 0 {
                             return None;
-                        } else {
-                            stack_idx -= 1;
                         }
+
+                        stack_idx -= 1;
                     }
                     node_stack[stack_idx].1 += 1;
                     while stack_idx < (node_stack.len() - 1) {
@@ -1689,10 +1690,10 @@ impl<'a> Chunks<'a> {
             } => {
                 if *is_end || text.is_empty() {
                     return None;
-                } else {
-                    *is_end = true;
-                    return Some(text);
                 }
+
+                *is_end = true;
+                return Some(text);
             }
         }
     }
@@ -1706,10 +1707,10 @@ impl<'a> Iterator for Chunks<'a> {
     /// Runs in amortized O(1) time and worst-case O(log N) time.
     #[inline(always)]
     fn next(&mut self) -> Option<&'a str> {
-        if !self.is_reversed {
-            self.next_impl()
-        } else {
+        if self.is_reversed {
             self.prev_impl()
+        } else {
+            self.next_impl()
         }
     }
 }

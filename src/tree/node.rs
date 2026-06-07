@@ -10,7 +10,7 @@ use crate::tree::{
 
 #[derive(Debug, Clone)]
 #[repr(u8, C)]
-pub(crate) enum Node {
+pub enum Node {
     Leaf(NodeText),
     Internal(NodeChildren),
 }
@@ -19,7 +19,7 @@ impl Node {
     /// Creates an empty node.
     #[inline(always)]
     pub fn new() -> Self {
-        Node::Leaf(NodeText::from_str(""))
+        Self::Leaf(NodeText::from_str(""))
     }
 
     /// Total number of bytes in the Rope.
@@ -49,8 +49,8 @@ impl Node {
     /// Fetches a chunk mutably, and allows it to be edited via a closure.
     ///
     /// There are three parameters:
-    /// - char_idx: the chunk that contains this char is fetched,
-    /// - node_info: this is the text info of the node it's being called on.
+    /// - `char_idx`: the chunk that contains this char is fetched,
+    /// - `node_info`: this is the text info of the node it's being called on.
     ///              This makes it a little awkward to call, but is needed since
     ///              it's actually the parent node that contains the text info,
     ///              so the info needs to be passed in.
@@ -59,14 +59,14 @@ impl Node {
     /// The closure is effectively the termination case for the recursion,
     /// and takes essentially same parameters and returns the same things as
     /// the method itself.  In particular, the closure receives the char offset
-    /// of char_idx within the given chunk and the TextInfo of the chunk.
-    /// The main difference is that it receives a NodeText instead of a node.
+    /// of `char_idx` within the given chunk and the `TextInfo` of the chunk.
+    /// The main difference is that it receives a `NodeText` instead of a node.
     ///
     /// The closure is expected to return the updated text info of the node,
     /// and if the node had to be split, then it also returns the right-hand
-    /// node along with its TextInfo as well.
+    /// node along with its `TextInfo` as well.
     ///
-    /// The main method call will then return the total updated TextInfo for
+    /// The main method call will then return the total updated `TextInfo` for
     /// the whole tree, and a new node only if the whole tree had to be split.
     /// It is up to the caller to check for that new node, and handle it by
     /// creating a new root with both the original node and the new node as
@@ -76,13 +76,13 @@ impl Node {
         char_idx: usize,
         node_info: TextInfo,
         mut edit: F,
-    ) -> (TextInfo, Option<(TextInfo, Arc<Node>)>)
+    ) -> (TextInfo, Option<(TextInfo, Arc<Self>)>)
     where
-        F: FnMut(usize, TextInfo, &mut NodeText) -> (TextInfo, Option<(TextInfo, Arc<Node>)>),
+        F: FnMut(usize, TextInfo, &mut NodeText) -> (TextInfo, Option<(TextInfo, Arc<Self>)>),
     {
         match *self {
-            Node::Leaf(ref mut leaf_text) => edit(char_idx, node_info, leaf_text),
-            Node::Internal(ref mut children) => {
+            Self::Leaf(ref mut leaf_text) => edit(char_idx, node_info, leaf_text),
+            Self::Internal(ref mut children) => {
                 // Compact leaf children if we're very close to maximum leaf
                 // fragmentation.  This basically guards against excessive memory
                 // ballooning when repeatedly appending to the end of a rope.
@@ -106,31 +106,215 @@ impl Node {
                 children.info_mut()[child_i] = l_info;
 
                 // Handle the residual node if there is one and return.
-                if let Some((r_info, r_node)) = residual {
-                    if children.len() < MAX_CHILDREN {
+                match residual {
+                    Some((r_info, r_node)) if children.len() < MAX_CHILDREN => {
                         children.insert(child_i + 1, (r_info, r_node));
+
                         (node_info - info + l_info + r_info, None)
-                    } else {
+                    }
+
+                    Some((r_info, r_node)) => {
                         let r = children.insert_split(child_i + 1, (r_info, r_node));
                         let r_info = r.combined_info();
+
                         (
                             children.combined_info(),
-                            Some((r_info, Arc::new(Node::Internal(r)))),
+                            Some((r_info, Arc::new(Self::Internal(r)))),
                         )
                     }
-                } else {
-                    (node_info - info + l_info, None)
+
+                    None => (node_info - info + l_info, None),
                 }
             }
         }
     }
 
+    /// Helper function for merging children in `remove_char_range`
+    fn merge_child(children: &mut NodeChildren, child_i: usize) {
+        if child_i >= children.len()
+            || children.len() <= 1
+            || !children.nodes()[child_i].is_undersized()
+        {
+            return;
+        }
+
+        let (idx1, idx2) = match child_i {
+            0 => (child_i, child_i + 1),
+            _ => (child_i - 1, child_i),
+        };
+
+        children.merge_distribute(idx1, idx2);
+    }
+
+    /// Removes a character range from the node text (`leaf_text`) of a `Node::Leaf`
+    fn remove_char_range_leaf(
+        leaf_text: &mut NodeText,
+        start_idx: usize,
+        end_idx: usize,
+        node_info: TextInfo,
+    ) -> (TextInfo, bool, bool) {
+        let byte_start = char_to_byte_idx(leaf_text, start_idx);
+        let byte_end = byte_start + char_to_byte_idx(&leaf_text[byte_start..], end_idx - start_idx);
+
+        if byte_start == 0 && byte_end >= leaf_text.len() {
+            // Remove all of the text
+            leaf_text.remove_range(byte_start, byte_end);
+
+            return (TextInfo::new(), true, false);
+        }
+
+        // Remove text and calculate new info & seam info
+        let seam = (byte_start == 0 && leaf_text.as_bytes()[byte_end] == 0x0A)
+            || (byte_end == leaf_text.len() && leaf_text.as_bytes()[byte_start - 1] == 0x0D);
+
+        let seg_len = byte_end - byte_start; // Length of removal segement
+        if seg_len >= (leaf_text.len() - seg_len) {
+            // Remove the text
+            leaf_text.remove_range(byte_start, byte_end);
+
+            return (TextInfo::from_str(leaf_text), seam, false);
+        }
+
+        #[allow(unused_mut)]
+        let mut info = node_info - TextInfo::from_str(&leaf_text[byte_start..byte_end]);
+
+        // Check for CRLF pairs on the removal seams, and
+        // adjust line break counts accordingly.
+        #[cfg(any(feature = "cr_lines", feature = "unicode_lines"))]
+        {
+            if byte_end < leaf_text.len()
+                && leaf_text.as_bytes()[byte_end - 1] == 0x0D
+                && leaf_text.as_bytes()[byte_end] == 0x0A
+            {
+                info.line_breaks += 1;
+            }
+            if byte_start > 0 && leaf_text.as_bytes()[byte_start - 1] == 0x0D {
+                if leaf_text.as_bytes()[byte_start] == 0x0A {
+                    info.line_breaks += 1;
+                }
+                if byte_end < leaf_text.len() && leaf_text.as_bytes()[byte_end] == 0x0A {
+                    info.line_breaks -= 1;
+                }
+            }
+        }
+
+        // Remove the text
+        leaf_text.remove_range(byte_start, byte_end);
+
+        (info, seam, false)
+    }
+
+    /// Removes a character range from within a node branch
+    /// It's much more complicated than if it were a leaf
+    fn remove_char_range_internal(
+        children: &mut NodeChildren,
+        start_idx: usize,
+        end_idx: usize,
+        node_info: TextInfo,
+    ) -> (TextInfo, bool, bool) {
+        // Shared code for handling children.
+        // Returns (in this order):
+        // - Whether there's a possible CRLF seam that needs fixing.
+        // - Whether the tree may need invariant fixing.
+        // - Updated TextInfo of the node.
+        let handle_child = |children: &mut NodeChildren,
+                            child_i: usize,
+                            c_char_acc: usize|
+         -> (bool, bool, TextInfo) {
+            // Recurse into child
+            let tmp_info = children.info()[child_i];
+            let tmp_chars = children.info()[child_i].chars as usize;
+            let (new_info, seam, needs_fix) = Arc::make_mut(&mut children.nodes_mut()[child_i])
+                .remove_char_range(
+                    start_idx - c_char_acc.min(start_idx),
+                    (end_idx - c_char_acc).min(tmp_chars),
+                    tmp_info,
+                );
+
+            // Handle result
+            if new_info.bytes == 0 {
+                children.remove(child_i);
+            } else {
+                children.info_mut()[child_i] = new_info;
+            }
+
+            (seam, needs_fix, new_info)
+        };
+
+        // Get child info for the two char indices
+        let ((l_child_i, l_char_acc), (r_child_i, r_char_acc)) =
+            children.search_char_idx_range(start_idx, end_idx);
+
+        // Both indices point into the same child
+        if l_child_i == r_child_i {
+            let info = children.info()[l_child_i];
+            let (seam, mut needs_fix, new_info) = handle_child(children, l_child_i, l_char_acc);
+
+            if children.len() > 0 {
+                Self::merge_child(children, l_child_i);
+
+                // If we couldn't get all children >= minimum size, then
+                // we'll need to fix that later.
+                if children.nodes()[l_child_i.min(children.len() - 1)].is_undersized() {
+                    needs_fix = true;
+                }
+            }
+
+            return (node_info - info + new_info, seam, needs_fix);
+        }
+
+        // Here we're dealing with more than one child.
+        let mut needs_fix = false;
+
+        // Calculate the start..end range of nodes to be removed.
+        let r_child_exists: bool;
+        let start_i = l_child_i + 1;
+        let end_i = if r_char_acc + children.info()[r_child_i].chars as usize == end_idx {
+            r_child_exists = false;
+            r_child_i + 1
+        } else {
+            r_child_exists = true;
+            r_child_i
+        };
+
+        // Remove the children
+        for _ in start_i..end_i {
+            children.remove(start_i);
+        }
+
+        // Handle right child
+        if r_child_exists {
+            let (_, fix, _) = handle_child(children, l_child_i + 1, r_char_acc);
+            needs_fix |= fix;
+        }
+
+        // Handle left child
+        let (seam, fix, _) = handle_child(children, l_child_i, l_char_acc);
+        needs_fix |= fix;
+
+        if children.len() > 0 {
+            // Handle merging
+            let merge_extent = 1 + usize::from(r_child_exists);
+            for i in (l_child_i..(l_child_i + merge_extent)).rev() {
+                Self::merge_child(children, i);
+            }
+
+            // If we couldn't get all children >= minimum size, then
+            // we'll need to fix that later.
+            if children.nodes()[l_child_i.min(children.len() - 1)].is_undersized() {
+                needs_fix = true;
+            }
+        }
+
+        (children.combined_info(), seam, needs_fix)
+    }
+
     /// Removes chars in the range `start_idx..end_idx`.
     ///
     /// Returns (in this order):
-    /// - The updated TextInfo for the node.
+    /// - The updated `TextInfo` for the node.
     /// - Whether there's a possible CRLF seam that needs fixing.
-    /// - Whether fix_tree_seam() needs to be run after this.
+    /// - Whether `fix_tree_seam()` needs to be run after this.
     ///
     /// WARNING: does not correctly handle all text being removed.  That
     /// should be special-cased in calling code.
@@ -145,300 +329,133 @@ impl Node {
         }
 
         match *self {
-            // If it's a leaf
-            Node::Leaf(ref mut leaf_text) => {
-                let byte_start = char_to_byte_idx(leaf_text, start_idx);
-                let byte_end =
-                    byte_start + char_to_byte_idx(&leaf_text[byte_start..], end_idx - start_idx);
+            Self::Leaf(ref mut leaf_text) => {
+                Self::remove_char_range_leaf(leaf_text, start_idx, end_idx, node_info)
+            }
 
-                // Remove text and calculate new info & seam info
-                if byte_start > 0 || byte_end < leaf_text.len() {
-                    let seam = (byte_start == 0 && leaf_text.as_bytes()[byte_end] == 0x0A)
-                        || (byte_end == leaf_text.len()
-                            && leaf_text.as_bytes()[byte_start - 1] == 0x0D);
+            Self::Internal(ref mut children) => {
+                Self::remove_char_range_internal(children, start_idx, end_idx, node_info)
+            }
+        }
+    }
 
-                    let seg_len = byte_end - byte_start; // Length of removal segement
-                    if seg_len < (leaf_text.len() - seg_len) {
-                        #[allow(unused_mut)]
-                        let mut info =
-                            node_info - TextInfo::from_str(&leaf_text[byte_start..byte_end]);
+    pub fn append_at_depth(&mut self, other: Arc<Self>, depth: usize) -> Option<Arc<Self>> {
+        let bottom = depth == 0;
+        match *self {
+            Self::Leaf(_) if bottom && !other.is_leaf() => {
+                panic!("Tree-append siblings have differing types")
+            }
+            Self::Leaf(_) if bottom => Some(other),
+            Self::Leaf(_) => panic!("Reached leaf before getting to target depth."),
 
-                        // Check for CRLF pairs on the removal seams, and
-                        // adjust line break counts accordingly.
-                        #[cfg(any(feature = "cr_lines", feature = "unicode_lines"))]
-                        {
-                            if byte_end < leaf_text.len()
-                                && leaf_text.as_bytes()[byte_end - 1] == 0x0D
-                                && leaf_text.as_bytes()[byte_end] == 0x0A
-                            {
-                                info.line_breaks += 1;
-                            }
-                            if byte_start > 0 && leaf_text.as_bytes()[byte_start - 1] == 0x0D {
-                                if leaf_text.as_bytes()[byte_start] == 0x0A {
-                                    info.line_breaks += 1;
-                                }
-                                if byte_end < leaf_text.len()
-                                    && leaf_text.as_bytes()[byte_end] == 0x0A
-                                {
-                                    info.line_breaks -= 1;
-                                }
-                            }
+            Self::Internal(ref mut children_l) if bottom => {
+                let mut other = other;
+                let rc_other = Arc::make_mut(&mut other);
+
+                match *rc_other {
+                    Self::Internal(ref mut children_r)
+                        if (children_l.len() + children_r.len()) < MAX_CHILDREN =>
+                    {
+                        for _ in 0..children_r.len() {
+                            children_l.push(children_r.remove(0));
                         }
-
-                        // Remove the text
-                        leaf_text.remove_range(byte_start, byte_end);
-
-                        (info, seam, false)
-                    } else {
-                        // Remove the text
-                        leaf_text.remove_range(byte_start, byte_end);
-
-                        (TextInfo::from_str(leaf_text), seam, false)
+                        return None;
                     }
-                } else {
-                    // Remove all of the text
-                    leaf_text.remove_range(byte_start, byte_end);
+                    Self::Internal(ref mut children_r) => {
+                        children_l.distribute_with(children_r);
 
-                    (TextInfo::new(), true, false)
+                        Some(other)
+                    }
+                    _ => panic!("Tree-append siblings have differing types."),
                 }
             }
 
-            // If it's internal, it's much more complicated
-            Node::Internal(ref mut children) => {
-                // Shared code for handling children.
-                // Returns (in this order):
-                // - Whether there's a possible CRLF seam that needs fixing.
-                // - Whether the tree may need invariant fixing.
-                // - Updated TextInfo of the node.
-                let handle_child = |children: &mut NodeChildren,
-                                    child_i: usize,
-                                    c_char_acc: usize|
-                 -> (bool, bool, TextInfo) {
-                    // Recurse into child
-                    let tmp_info = children.info()[child_i];
-                    let tmp_chars = children.info()[child_i].chars as usize;
-                    let (new_info, seam, needs_fix) =
-                        Arc::make_mut(&mut children.nodes_mut()[child_i]).remove_char_range(
-                            start_idx - c_char_acc.min(start_idx),
-                            (end_idx - c_char_acc).min(tmp_chars),
-                            tmp_info,
-                        );
+            Self::Internal(ref mut children) => {
+                let last_i = children.len() - 1;
+                let residual = Arc::make_mut(&mut children.nodes_mut()[last_i])
+                    .append_at_depth(other, depth - 1);
+                children.update_child_info(last_i);
 
-                    // Handle result
-                    if new_info.bytes == 0 {
-                        children.remove(child_i);
-                    } else {
-                        children.info_mut()[child_i] = new_info;
+                match residual {
+                    Some(extra_node) if children.len() < MAX_CHILDREN => {
+                        children.push((extra_node.text_info(), extra_node));
+
+                        None
                     }
+                    Some(extra_node) => {
+                        let r_children = children.push_split((extra_node.text_info(), extra_node));
 
-                    (seam, needs_fix, new_info)
-                };
-
-                // Shared code for merging children
-                let merge_child = |children: &mut NodeChildren, child_i: usize| {
-                    if child_i < children.len()
-                        && children.len() > 1
-                        && children.nodes()[child_i].is_undersized()
-                    {
-                        if child_i == 0 {
-                            children.merge_distribute(child_i, child_i + 1);
-                        } else {
-                            children.merge_distribute(child_i - 1, child_i);
-                        }
+                        Some(Arc::new(Self::Internal(r_children)))
                     }
-                };
-
-                // Get child info for the two char indices
-                let ((l_child_i, l_char_acc), (r_child_i, r_char_acc)) =
-                    children.search_char_idx_range(start_idx, end_idx);
-
-                // Both indices point into the same child
-                if l_child_i == r_child_i {
-                    let info = children.info()[l_child_i];
-                    let (seam, mut needs_fix, new_info) =
-                        handle_child(children, l_child_i, l_char_acc);
-
-                    if children.len() > 0 {
-                        merge_child(children, l_child_i);
-
-                        // If we couldn't get all children >= minimum size, then
-                        // we'll need to fix that later.
-                        if children.nodes()[l_child_i.min(children.len() - 1)].is_undersized() {
-                            needs_fix = true;
-                        }
-                    }
-
-                    return (node_info - info + new_info, seam, needs_fix);
-                }
-                // We're dealing with more than one child.
-                else {
-                    let mut needs_fix = false;
-
-                    // Calculate the start..end range of nodes to be removed.
-                    let r_child_exists: bool;
-                    let start_i = l_child_i + 1;
-                    let end_i = if r_char_acc + children.info()[r_child_i].chars as usize == end_idx
-                    {
-                        r_child_exists = false;
-                        r_child_i + 1
-                    } else {
-                        r_child_exists = true;
-                        r_child_i
-                    };
-
-                    // Remove the children
-                    for _ in start_i..end_i {
-                        children.remove(start_i);
-                    }
-
-                    // Handle right child
-                    if r_child_exists {
-                        let (_, fix, _) = handle_child(children, l_child_i + 1, r_char_acc);
-                        needs_fix |= fix;
-                    }
-
-                    // Handle left child
-                    let (seam, fix, _) = handle_child(children, l_child_i, l_char_acc);
-                    needs_fix |= fix;
-
-                    if children.len() > 0 {
-                        // Handle merging
-                        let merge_extent = 1 + if r_child_exists { 1 } else { 0 };
-                        for i in (l_child_i..(l_child_i + merge_extent)).rev() {
-                            merge_child(children, i);
-                        }
-
-                        // If we couldn't get all children >= minimum size, then
-                        // we'll need to fix that later.
-                        if children.nodes()[l_child_i.min(children.len() - 1)].is_undersized() {
-                            needs_fix = true;
-                        }
-                    }
-
-                    // Return
-                    return (children.combined_info(), seam, needs_fix);
+                    None => None,
                 }
             }
         }
     }
 
-    pub fn append_at_depth(&mut self, other: Arc<Node>, depth: usize) -> Option<Arc<Node>> {
-        if depth == 0 {
-            match *self {
-                Node::Leaf(_) => {
-                    if !other.is_leaf() {
-                        panic!("Tree-append siblings have differing types.");
-                    } else {
-                        return Some(other);
-                    }
-                }
-                Node::Internal(ref mut children_l) => {
-                    let mut other = other;
-                    if let Node::Internal(ref mut children_r) = *Arc::make_mut(&mut other) {
-                        if (children_l.len() + children_r.len()) <= MAX_CHILDREN {
-                            for _ in 0..children_r.len() {
-                                children_l.push(children_r.remove(0));
-                            }
-                            return None;
-                        } else {
-                            children_l.distribute_with(children_r);
-                            // Return lower down, to avoid borrow-checker.
+    pub fn prepend_at_depth(&mut self, other: Arc<Self>, depth: usize) -> Option<Arc<Self>> {
+        match *self {
+            Self::Leaf(_) if depth == 0 && !other.is_leaf() => {
+                panic!("Tree-append siblings have differing types.")
+            }
+            Self::Leaf(_) if depth == 0 => return Some(other),
+            Self::Leaf(_) => panic!("Reached leaf before getting to target depth."),
+            Self::Internal(ref mut children_r) if depth == 0 => {
+                let mut other = other;
+                if let Self::Internal(ref mut children_l) = *Arc::make_mut(&mut other) {
+                    if (children_l.len() + children_r.len()) <= MAX_CHILDREN {
+                        for _ in 0..children_l.len() {
+                            children_r.insert(0, children_l.pop());
                         }
-                    } else {
-                        panic!("Tree-append siblings have differing types.");
+                        return None;
                     }
-                    return Some(other);
-                }
-            }
-        } else if let Node::Internal(ref mut children) = *self {
-            let last_i = children.len() - 1;
-            let residual =
-                Arc::make_mut(&mut children.nodes_mut()[last_i]).append_at_depth(other, depth - 1);
-            children.update_child_info(last_i);
-            if let Some(extra_node) = residual {
-                if children.len() < MAX_CHILDREN {
-                    children.push((extra_node.text_info(), extra_node));
-                    return None;
-                } else {
-                    let r_children = children.push_split((extra_node.text_info(), extra_node));
-                    return Some(Arc::new(Node::Internal(r_children)));
-                }
-            } else {
-                return None;
-            }
-        } else {
-            panic!("Reached leaf before getting to target depth.");
-        }
-    }
 
-    pub fn prepend_at_depth(&mut self, other: Arc<Node>, depth: usize) -> Option<Arc<Node>> {
-        if depth == 0 {
-            match *self {
-                Node::Leaf(_) => {
-                    if !other.is_leaf() {
-                        panic!("Tree-append siblings have differing types.");
-                    } else {
-                        return Some(other);
-                    }
-                }
-                Node::Internal(ref mut children_r) => {
-                    let mut other = other;
-                    if let Node::Internal(ref mut children_l) = *Arc::make_mut(&mut other) {
-                        if (children_l.len() + children_r.len()) <= MAX_CHILDREN {
-                            for _ in 0..children_l.len() {
-                                children_r.insert(0, children_l.pop());
-                            }
-                            return None;
-                        } else {
-                            children_l.distribute_with(children_r);
-                            // Return lower down, to avoid borrow-checker.
-                        }
-                    } else {
-                        panic!("Tree-append siblings have differing types.");
-                    }
-                    return Some(other);
-                }
-            }
-        } else if let Node::Internal(ref mut children) = *self {
-            let residual =
-                Arc::make_mut(&mut children.nodes_mut()[0]).prepend_at_depth(other, depth - 1);
-            children.update_child_info(0);
-            if let Some(extra_node) = residual {
-                if children.len() < MAX_CHILDREN {
-                    children.insert(0, (extra_node.text_info(), extra_node));
-                    return None;
+                    children_l.distribute_with(children_r);
+                    // Return lower down, to avoid borrow-checker.
                 } else {
+                    panic!("Tree-append siblings have differing types.");
+                }
+                return Some(other);
+            }
+            Self::Internal(ref mut children) => {
+                let residual =
+                    Arc::make_mut(&mut children.nodes_mut()[0]).prepend_at_depth(other, depth - 1);
+                children.update_child_info(0);
+                if let Some(extra_node) = residual {
+                    if children.len() < MAX_CHILDREN {
+                        children.insert(0, (extra_node.text_info(), extra_node));
+                        return None;
+                    }
+
                     let mut r_children =
                         children.insert_split(0, (extra_node.text_info(), extra_node));
                     std::mem::swap(children, &mut r_children);
-                    return Some(Arc::new(Node::Internal(r_children)));
+                    return Some(Arc::new(Self::Internal(r_children)));
                 }
-            } else {
+
                 return None;
             }
-        } else {
-            panic!("Reached leaf before getting to target depth.");
         }
     }
 
     /// Splits the `Node` at char index `char_idx`, returning
     /// the right side of the split.
-    pub fn split(&mut self, char_idx: usize) -> Node {
+    pub fn split(&mut self, char_idx: usize) -> Self {
         debug_assert!(char_idx != 0);
         debug_assert!(char_idx != (self.text_info().chars as usize));
         match *self {
-            Node::Leaf(ref mut text) => {
+            Self::Leaf(ref mut text) => {
                 let byte_idx = char_to_byte_idx(text, char_idx);
-                Node::Leaf(text.split_off(byte_idx))
+                Self::Leaf(text.split_off(byte_idx))
             }
-            Node::Internal(ref mut children) => {
+            Self::Internal(ref mut children) => {
                 let (child_i, acc_info) = children.search_char_idx(char_idx);
                 let child_info = children.info()[child_i];
 
                 if char_idx == acc_info.chars as usize {
-                    Node::Internal(children.split_off(child_i))
+                    Self::Internal(children.split_off(child_i))
                 } else if char_idx == (acc_info.chars as usize + child_info.chars as usize) {
-                    Node::Internal(children.split_off(child_i + 1))
+                    Self::Internal(children.split_off(child_i + 1))
                 } else {
                     let mut r_children = children.split_off(child_i + 1);
 
@@ -451,13 +468,13 @@ impl Node {
                     children.update_child_info(child_i);
                     r_children.update_child_info(0);
 
-                    Node::Internal(r_children)
+                    Self::Internal(r_children)
                 }
             }
         }
     }
 
-    /// Returns the chunk that contains the given byte, and the TextInfo
+    /// Returns the chunk that contains the given byte, and the `TextInfo`
     /// corresponding to the start of the chunk.
     pub fn get_chunk_at_byte(&self, byte_idx: usize) -> (&str, TextInfo) {
         let mut node = self;
@@ -466,10 +483,10 @@ impl Node {
 
         loop {
             match *node {
-                Node::Leaf(ref text) => {
+                Self::Leaf(ref text) => {
                     return (text, info);
                 }
-                Node::Internal(ref children) => {
+                Self::Internal(ref children) => {
                     let (child_i, acc_info) = children.search_byte_idx(byte_idx);
                     info += acc_info;
                     node = &*children.nodes()[child_i];
@@ -479,7 +496,7 @@ impl Node {
         }
     }
 
-    /// Returns the chunk that contains the given char, and the TextInfo
+    /// Returns the chunk that contains the given char, and the `TextInfo`
     /// corresponding to the start of the chunk.
     pub fn get_chunk_at_char(&self, char_idx: usize) -> (&str, TextInfo) {
         let mut node = self;
@@ -488,10 +505,10 @@ impl Node {
 
         loop {
             match *node {
-                Node::Leaf(ref text) => {
+                Self::Leaf(ref text) => {
                     return (text, info);
                 }
-                Node::Internal(ref children) => {
+                Self::Internal(ref children) => {
                     let (child_i, acc_info) = children.search_char_idx(char_idx);
                     info += acc_info;
                     node = &*children.nodes()[child_i];
@@ -502,7 +519,7 @@ impl Node {
     }
 
     /// Returns the chunk that contains the given utf16 code unit, and the
-    /// TextInfo corresponding to the start of the chunk.
+    /// `TextInfo` corresponding to the start of the chunk.
     pub fn get_chunk_at_utf16_code_unit(&self, utf16_idx: usize) -> (&str, TextInfo) {
         let mut node = self;
         let mut utf16_idx = utf16_idx;
@@ -510,10 +527,10 @@ impl Node {
 
         loop {
             match *node {
-                Node::Leaf(ref text) => {
+                Self::Leaf(ref text) => {
                     return (text, info);
                 }
-                Node::Internal(ref children) => {
+                Self::Internal(ref children) => {
                     let (child_i, acc_info) = children.search_utf16_code_unit_idx(utf16_idx);
                     info += acc_info;
                     node = &*children.nodes()[child_i];
@@ -523,7 +540,7 @@ impl Node {
         }
     }
 
-    /// Returns the chunk that contains the given line break, and the TextInfo
+    /// Returns the chunk that contains the given line break, and the `TextInfo`
     /// corresponding to the start of the chunk.
     ///
     /// Note: for convenience, both the beginning and end of the rope are
@@ -535,10 +552,10 @@ impl Node {
 
         loop {
             match *node {
-                Node::Leaf(ref text) => {
+                Self::Leaf(ref text) => {
                     return (text, info);
                 }
-                Node::Internal(ref children) => {
+                Self::Internal(ref children) => {
                     let (child_i, acc_info) = children.search_line_break_idx(line_break_idx);
                     info += acc_info;
                     node = &*children.nodes()[child_i];
@@ -548,7 +565,7 @@ impl Node {
         }
     }
 
-    /// Returns the TextInfo at the given char index.
+    /// Returns the `TextInfo` at the given char index.
     #[inline(always)]
     pub fn char_to_text_info(&self, char_idx: usize) -> TextInfo {
         let (chunk, info) = self.get_chunk_at_char(char_idx);
@@ -562,7 +579,7 @@ impl Node {
         }
     }
 
-    /// Returns the TextInfo at the given byte index.
+    /// Returns the `TextInfo` at the given byte index.
     #[inline(always)]
     pub fn byte_to_text_info(&self, byte_idx: usize) -> TextInfo {
         let (chunk, info) = self.get_chunk_at_byte(byte_idx);
@@ -579,8 +596,8 @@ impl Node {
 
     pub fn text_info(&self) -> TextInfo {
         match *self {
-            Node::Leaf(ref text) => TextInfo::from_str(text),
-            Node::Internal(ref children) => children.combined_info(),
+            Self::Leaf(ref text) => TextInfo::from_str(text),
+            Self::Internal(ref children) => children.combined_info(),
         }
     }
 
@@ -604,7 +621,7 @@ impl Node {
     //-----------------------------------------
 
     pub fn child_count(&self) -> usize {
-        if let Node::Internal(ref children) = *self {
+        if let Self::Internal(ref children) = *self {
             children.len()
         } else {
             panic!()
@@ -613,20 +630,20 @@ impl Node {
 
     pub fn children(&self) -> &NodeChildren {
         match *self {
-            Node::Internal(ref children) => children,
+            Self::Internal(ref children) => children,
             _ => panic!(),
         }
     }
 
     pub fn children_mut(&mut self) -> &mut NodeChildren {
         match *self {
-            Node::Internal(ref mut children) => children,
+            Self::Internal(ref mut children) => children,
             _ => panic!(),
         }
     }
 
     pub fn leaf_text(&self) -> &str {
-        if let Node::Leaf(ref text) = *self {
+        if let Self::Leaf(ref text) = *self {
             text
         } else {
             panic!()
@@ -634,24 +651,24 @@ impl Node {
     }
 
     pub fn leaf_text_mut(&mut self) -> &mut NodeText {
-        if let Node::Leaf(ref mut text) = *self {
+        if let Self::Leaf(ref mut text) = *self {
             text
         } else {
             panic!()
         }
     }
 
-    pub fn is_leaf(&self) -> bool {
+    pub const fn is_leaf(&self) -> bool {
         match *self {
-            Node::Leaf(_) => true,
-            Node::Internal(_) => false,
+            Self::Leaf(_) => true,
+            Self::Internal(_) => false,
         }
     }
 
     pub fn is_undersized(&self) -> bool {
         match *self {
-            Node::Leaf(ref text) => text.len() < MIN_BYTES,
-            Node::Internal(ref children) => children.len() < MIN_CHILDREN,
+            Self::Leaf(ref text) => text.len() < MIN_BYTES,
+            Self::Internal(ref children) => children.len() < MIN_CHILDREN,
         }
     }
 
@@ -665,8 +682,8 @@ impl Node {
 
         loop {
             match *node {
-                Node::Leaf(_) => return depth,
-                Node::Internal(ref children) => {
+                Self::Leaf(_) => return depth,
+                Self::Internal(ref children) => {
                     depth += 1;
                     node = &*children.nodes()[0];
                 }
@@ -678,8 +695,8 @@ impl Node {
     /// tree is consistent with the actual data.
     pub fn assert_integrity(&self) {
         match *self {
-            Node::Leaf(_) => {}
-            Node::Internal(ref children) => {
+            Self::Leaf(_) => {}
+            Self::Internal(ref children) => {
                 for (info, node) in children.iter() {
                     if *info != node.text_info() {
                         assert_eq!(*info, node.text_info());
@@ -694,8 +711,8 @@ impl Node {
     pub fn assert_balance(&self) -> usize {
         // Depth, child count, and leaf node emptiness
         match *self {
-            Node::Leaf(_) => 1,
-            Node::Internal(ref children) => {
+            Self::Leaf(_) => 1,
+            Self::Internal(ref children) => {
                 let first_depth = children.nodes()[0].assert_balance();
                 for node in &children.nodes()[1..] {
                     assert_eq!(node.assert_balance(), first_depth);
@@ -709,13 +726,13 @@ impl Node {
     /// children and all non-root leaf nodes are non-empty.
     pub fn assert_node_size(&self, is_root: bool) {
         match *self {
-            Node::Leaf(ref text) => {
+            Self::Leaf(ref text) => {
                 // Leaf size
                 if !is_root {
                     assert!(text.len() > 0);
                 }
             }
-            Node::Internal(ref children) => {
+            Self::Internal(ref children) => {
                 // Child count
                 if is_root {
                     assert!(children.len() > 1);
@@ -737,14 +754,14 @@ impl Node {
     /// not on the boundary between two leaf nodes.
     ///
     /// TODO: theoretically this can leave an internal node with fewer than
-    /// MIN_CHILDREN children, although it is exceedingly unlikely with any
+    /// `MIN_CHILDREN` children, although it is exceedingly unlikely with any
     /// remotely sane text.  In the mean time, right now no code actually
-    /// depends on there being at least MIN_CHILDREN in an internal node.
+    /// depends on there being at least `MIN_CHILDREN` in an internal node.
     /// But this should nevertheless get addressed at some point.
     /// Probably the most straight-forward way to address this is via the
     /// `fix_info_*` methods below, but I'm not totally sure.
     pub fn fix_crlf_seam(&mut self, byte_pos: Count, must_be_boundary: bool) {
-        if let Node::Internal(ref mut children) = *self {
+        if let Self::Internal(ref mut children) = *self {
             if byte_pos == 0 {
                 // Special-case 1
                 Arc::make_mut(&mut children.nodes_mut()[0])
@@ -830,8 +847,8 @@ impl Node {
     /// of that byte within the chunk.
     pub fn get_chunk_at_byte_mut(&mut self, byte_idx: usize) -> (&mut NodeText, usize) {
         match *self {
-            Node::Leaf(ref mut text) => return (text, byte_idx),
-            Node::Internal(ref mut children) => {
+            Self::Leaf(ref mut text) => return (text, byte_idx),
+            Self::Internal(ref mut children) => {
                 let (child_i, acc_info) = children.search_byte_idx(byte_idx);
                 Arc::make_mut(&mut children.nodes_mut()[child_i])
                     .get_chunk_at_byte_mut(byte_idx - acc_info.bytes as usize)
@@ -843,8 +860,8 @@ impl Node {
     /// children as it goes as well.
     fn fix_info_left(&mut self) {
         match *self {
-            Node::Leaf(_) => {}
-            Node::Internal(ref mut children) => {
+            Self::Leaf(_) => {}
+            Self::Internal(ref mut children) => {
                 Arc::make_mut(&mut children.nodes_mut()[0]).fix_info_left();
                 children.update_child_info(0);
                 if children.info()[0].bytes == 0 {
@@ -858,8 +875,8 @@ impl Node {
     /// children as it goes as well.
     fn fix_info_right(&mut self) {
         match *self {
-            Node::Leaf(_) => {}
-            Node::Internal(ref mut children) => {
+            Self::Leaf(_) => {}
+            Self::Internal(ref mut children) => {
                 let idx = children.len() - 1;
                 Arc::make_mut(&mut children.nodes_mut()[idx]).fix_info_right();
                 children.update_child_info(idx);
@@ -875,13 +892,13 @@ impl Node {
     /// Returns whether it did anything or not that would affect the
     /// parent.
     pub fn zip_fix_left(&mut self) -> bool {
-        if let Node::Internal(ref mut children) = *self {
+        if let Self::Internal(ref mut children) = *self {
             let mut did_stuff = false;
             loop {
                 let do_merge = (children.len() > 1)
                     && match *children.nodes()[0] {
-                        Node::Leaf(ref text) => text.len() < MIN_BYTES,
-                        Node::Internal(ref children2) => children2.len() < MIN_CHILDREN,
+                        Self::Leaf(ref text) => text.len() < MIN_BYTES,
+                        Self::Internal(ref children2) => children2.len() < MIN_CHILDREN,
                     };
 
                 if do_merge {
@@ -903,14 +920,14 @@ impl Node {
     /// Returns whether it did anything or not that would affect the
     /// parent. True: did stuff, false: didn't do stuff
     pub fn zip_fix_right(&mut self) -> bool {
-        if let Node::Internal(ref mut children) = *self {
+        if let Self::Internal(ref mut children) = *self {
             let mut did_stuff = false;
             loop {
                 let last_i = children.len() - 1;
                 let do_merge = (children.len() > 1)
                     && match *children.nodes()[last_i] {
-                        Node::Leaf(ref text) => text.len() < MIN_BYTES,
-                        Node::Internal(ref children2) => children2.len() < MIN_CHILDREN,
+                        Self::Leaf(ref text) => text.len() < MIN_BYTES,
+                        Self::Internal(ref children2) => children2.len() < MIN_CHILDREN,
                     };
 
                 if do_merge {
@@ -927,22 +944,22 @@ impl Node {
         }
     }
 
-    /// Fixes up the tree after remove_char_range() or Rope::append().
+    /// Fixes up the tree after `remove_char_range()` or `Rope::append()`.
     ///
     /// Takes the char index of the start of the removal range.
     ///
     /// Returns whether it did anything or not that would affect the
     /// parent. True: did stuff, false: didn't do stuff
     pub fn fix_tree_seam(&mut self, char_idx: usize) -> bool {
-        if let Node::Internal(ref mut children) = *self {
+        if let Self::Internal(ref mut children) = *self {
             let mut did_stuff = false;
             loop {
                 // Do merging
                 if children.len() > 1 {
                     let (child_i, start_info) = children.search_char_idx(char_idx);
                     let mut do_merge = match *children.nodes()[child_i] {
-                        Node::Leaf(ref text) => text.len() < MIN_BYTES,
-                        Node::Internal(ref children2) => children2.len() < MIN_CHILDREN,
+                        Self::Leaf(ref text) => text.len() < MIN_BYTES,
+                        Self::Internal(ref children2) => children2.len() < MIN_CHILDREN,
                     };
 
                     if child_i == 0 {
@@ -953,12 +970,12 @@ impl Node {
                         do_merge = do_merge
                             || (start_info.chars as usize == char_idx
                                 && match *children.nodes()[child_i - 1] {
-                                    Node::Leaf(ref text) => text.len() < MIN_BYTES,
-                                    Node::Internal(ref children2) => children2.len() < MIN_CHILDREN,
+                                    Self::Leaf(ref text) => text.len() < MIN_BYTES,
+                                    Self::Internal(ref children2) => children2.len() < MIN_CHILDREN,
                                 });
                         if do_merge {
                             let res = children.merge_distribute(child_i - 1, child_i);
-                            did_stuff |= res
+                            did_stuff |= res;
                         }
                     }
                 }

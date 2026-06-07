@@ -8,18 +8,18 @@ use crate::crlf;
 /// further down in this file.
 #[derive(Clone, Default)]
 #[repr(C)]
-pub(crate) struct NodeText(inner::NodeSmallString);
+pub struct NodeText(inner::NodeSmallString);
 
 impl NodeText {
     /// Creates a new empty `NodeText`
     #[inline(always)]
     pub fn new() -> Self {
-        NodeText(inner::NodeSmallString::new())
+        Self(inner::NodeSmallString::new())
     }
 
     /// Creates a new `NodeText` with the same contents as the given `&str`.
     pub fn from_str(string: &str) -> Self {
-        NodeText(inner::NodeSmallString::from_str(string))
+        Self(inner::NodeSmallString::from_str(string))
     }
 
     /// Inserts a `&str` at byte offset `byte_idx`.
@@ -63,7 +63,7 @@ impl NodeText {
             crlf::nearest_internal_break(mid_idx - start, &buf[..(end - start)]) + start
         };
 
-        let mut right = NodeText::new();
+        let mut right = Self::new();
         if split_idx <= a {
             right.push_str(&self[split_idx..a]);
             right.push_str(string);
@@ -125,7 +125,7 @@ impl NodeText {
     /// The left part remains in the original, and the right part is
     /// returned in a new `NodeText`.
     pub fn split_off(&mut self, byte_idx: usize) -> Self {
-        let other = NodeText(self.0.split_off(byte_idx));
+        let other = Self(self.0.split_off(byte_idx));
         self.0.inline_if_possible();
         other
     }
@@ -152,13 +152,13 @@ impl<'a> PartialEq<&'a str> for NodeText {
 
 impl std::fmt::Display for NodeText {
     fn fmt(&self, fm: &mut std::fmt::Formatter) -> Result<(), std::fmt::Error> {
-        NodeText::deref(self).fmt(fm)
+        Self::deref(self).fmt(fm)
     }
 }
 
 impl std::fmt::Debug for NodeText {
     fn fmt(&self, fm: &mut std::fmt::Formatter) -> std::fmt::Result {
-        NodeText::deref(self).fmt(fm)
+        Self::deref(self).fmt(fm)
     }
 }
 
@@ -194,7 +194,7 @@ impl Borrow<str> for NodeText {
 ///
 /// Note: this will leave one of the strings empty if the entire composite string
 /// is a single CRLF pair.
-pub(crate) fn fix_segment_seam(l: &mut NodeText, r: &mut NodeText) {
+pub fn fix_segment_seam(l: &mut NodeText, r: &mut NodeText) {
     // Early out, if there's nothing to do.
     if crlf::seam_is_break(l.as_bytes(), r.as_bytes()) {
         return;
@@ -226,10 +226,10 @@ pub(crate) fn fix_segment_seam(l: &mut NodeText, r: &mut NodeText) {
 
 //=======================================================================
 
-/// The unsafe guts of NodeText, exposed through a safe API.
+/// The unsafe guts of `NodeText`, exposed through a safe API.
 ///
 /// Try to keep this as small as possible, and implement functionality on
-/// NodeText via the safe APIs whenever possible.
+/// `NodeText` via the safe APIs whenever possible.
 mod inner {
     use crate::tree::MAX_BYTES;
     use smallvec::{Array, SmallVec};
@@ -262,21 +262,21 @@ mod inner {
     impl NodeSmallString {
         #[inline(always)]
         pub fn new() -> Self {
-            NodeSmallString {
+            Self {
                 buffer: SmallVec::new(),
             }
         }
 
         #[inline(always)]
         pub fn with_capacity(capacity: usize) -> Self {
-            NodeSmallString {
+            Self {
                 buffer: SmallVec::with_capacity(capacity),
             }
         }
 
         #[inline(always)]
         pub fn from_str(string: &str) -> Self {
-            let mut nodetext = NodeSmallString::with_capacity(string.len());
+            let mut nodetext = Self::with_capacity(string.len());
             nodetext.insert_str(0, string);
             nodetext
         }
@@ -342,7 +342,7 @@ mod inner {
             debug_assert!(byte_idx <= self.len());
             assert!(self.as_str().is_char_boundary(byte_idx));
             let len = self.len();
-            let mut other = NodeSmallString::with_capacity(len - byte_idx);
+            let mut other = Self::with_capacity(len - byte_idx);
             other.buffer.extend_from_slice(&self.buffer[byte_idx..]);
             self.buffer.truncate(byte_idx);
             other

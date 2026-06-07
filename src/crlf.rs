@@ -9,7 +9,7 @@ pub fn is_break(byte_idx: usize, text: &[u8]) -> bool {
     if byte_idx == 0 || byte_idx == text.len() {
         true
     } else {
-        (text[byte_idx] >> 6 != 0b10) && ((text[byte_idx - 1] != 0x0D) | (text[byte_idx] != 0x0A))
+        (text[byte_idx] >> 6 != 0b10) && (text[byte_idx - 1] != 0x0D) || (text[byte_idx] != 0x0A)
     }
 }
 
@@ -20,7 +20,7 @@ pub fn is_break(byte_idx: usize, text: &[u8]) -> bool {
 #[inline]
 pub fn seam_is_break(left: &[u8], right: &[u8]) -> bool {
     debug_assert!(!left.is_empty() && !right.is_empty());
-    (right[0] >> 6 != 0b10) && ((left[left.len() - 1] != 0x0D) | (right[0] != 0x0A))
+    (right[0] >> 6 != 0b10) && (left[left.len() - 1] != 0x0D) || (right[0] != 0x0A)
 }
 
 /// Returns the segment break before (but not including) the given byte
@@ -87,9 +87,9 @@ pub fn nearest_internal_break(byte_idx: usize, text: &[u8]) -> usize {
     // Otherwise, return the closest of left and right that isn't the
     // start or end of the string
     if left == 0 || (right != text.len() && (byte_idx - left) >= (right - byte_idx)) {
-        return right;
+        right
     } else {
-        return left;
+        left
     }
 }
 

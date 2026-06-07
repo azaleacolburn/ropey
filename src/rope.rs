@@ -89,8 +89,9 @@ impl Rope {
 
     /// Creates an empty `Rope`.
     #[inline]
+    #[must_use]
     pub fn new() -> Self {
-        Rope {
+        Self {
             root: Arc::new(Node::new()),
         }
     }
@@ -100,6 +101,7 @@ impl Rope {
     /// Runs in O(N) time.
     #[inline]
     #[allow(clippy::should_implement_trait)]
+    #[must_use]
     pub fn from_str(text: &str) -> Self {
         RopeBuilder::new().build_at_once(text)
     }
@@ -177,9 +179,9 @@ impl Rope {
                                 io::ErrorKind::InvalidData,
                                 "stream contained invalid UTF-8",
                             ));
-                        } else {
-                            return Ok(builder.finish());
                         }
+
+                        return Ok(builder.finish());
                     }
                 }
 
@@ -228,6 +230,7 @@ impl Rope {
     ///
     /// Runs in O(1) time.
     #[inline]
+    #[must_use]
     pub fn len_bytes(&self) -> usize {
         self.root.byte_count()
     }
@@ -236,6 +239,7 @@ impl Rope {
     ///
     /// Runs in O(1) time.
     #[inline]
+    #[must_use]
     pub fn len_chars(&self) -> usize {
         self.root.char_count()
     }
@@ -244,6 +248,7 @@ impl Rope {
     ///
     /// Runs in O(1) time.
     #[inline]
+    #[must_use]
     pub fn len_lines(&self) -> usize {
         self.root.line_break_count() + 1
     }
@@ -258,6 +263,7 @@ impl Rope {
     ///
     /// Runs in O(1) time.
     #[inline]
+    #[must_use]
     pub fn len_utf16_cu(&self) -> usize {
         let info = self.root.text_info();
         (info.chars + info.utf16_surrogates) as usize
@@ -273,6 +279,7 @@ impl Rope {
     /// there will always be some unoccupied buffer space.
     ///
     /// Runs in O(N) time.
+    #[must_use]
     pub fn capacity(&self) -> usize {
         let mut byte_count = 0;
         for chunk in self.chunks() {
@@ -305,7 +312,7 @@ impl Rope {
         let mut builder = RopeBuilder::new();
 
         node_stack.push(self.root.clone());
-        *self = Rope::new();
+        *self = Self::new();
 
         loop {
             if node_stack.is_empty() {
@@ -342,7 +349,7 @@ impl Rope {
     #[inline]
     pub fn insert(&mut self, char_idx: usize, text: &str) {
         // Bounds check
-        self.try_insert(char_idx, text).unwrap()
+        self.try_insert(char_idx, text).unwrap();
     }
 
     /// Inserts a single char `ch` at char index `char_idx`.
@@ -354,7 +361,7 @@ impl Rope {
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
     pub fn insert_char(&mut self, char_idx: usize, ch: char) {
-        self.try_insert_char(char_idx, ch).unwrap()
+        self.try_insert_char(char_idx, ch).unwrap();
     }
 
     /// Private internal-only method that does a single insertion of
@@ -543,7 +550,7 @@ impl Rope {
     where
         R: RangeBounds<usize>,
     {
-        self.try_remove(char_range).unwrap()
+        self.try_remove(char_range).unwrap();
     }
 
     /// Splits the `Rope` at `char_idx`, returning the right part of
@@ -599,7 +606,7 @@ impl Rope {
                     other.root = Arc::new(Node::Internal(children));
                 }
                 *self = other;
-            };
+            }
 
             // Fix up any mess left behind.
             let root = Arc::make_mut(&mut self.root);
@@ -631,6 +638,7 @@ impl Rope {
     ///
     /// Panics if `byte_idx` is out of bounds (i.e. `byte_idx > len_bytes()`).
     #[inline]
+    #[must_use]
     pub fn byte_to_char(&self, byte_idx: usize) -> usize {
         self.try_byte_to_char(byte_idx).unwrap()
     }
@@ -650,6 +658,7 @@ impl Rope {
     ///
     /// Panics if `byte_idx` is out of bounds (i.e. `byte_idx > len_bytes()`).
     #[inline]
+    #[must_use]
     pub fn byte_to_line(&self, byte_idx: usize) -> usize {
         self.try_byte_to_line(byte_idx).unwrap()
     }
@@ -667,6 +676,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
+    #[must_use]
     pub fn char_to_byte(&self, char_idx: usize) -> usize {
         self.try_char_to_byte(char_idx).unwrap()
     }
@@ -686,6 +696,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
+    #[must_use]
     pub fn char_to_line(&self, char_idx: usize) -> usize {
         self.try_char_to_line(char_idx).unwrap()
     }
@@ -703,6 +714,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
+    #[must_use]
     pub fn char_to_utf16_cu(&self, char_idx: usize) -> usize {
         self.try_char_to_utf16_cu(char_idx).unwrap()
     }
@@ -724,6 +736,7 @@ impl Rope {
     /// Panics if `utf16_cu_idx` is out of bounds
     /// (i.e. `utf16_cu_idx > len_utf16_cu()`).
     #[inline]
+    #[must_use]
     pub fn utf16_cu_to_char(&self, utf16_cu_idx: usize) -> usize {
         self.try_utf16_cu_to_char(utf16_cu_idx).unwrap()
     }
@@ -742,6 +755,7 @@ impl Rope {
     ///
     /// Panics if `line_idx` is out of bounds (i.e. `line_idx > len_lines()`).
     #[inline]
+    #[must_use]
     pub fn line_to_byte(&self, line_idx: usize) -> usize {
         self.try_line_to_byte(line_idx).unwrap()
     }
@@ -760,6 +774,7 @@ impl Rope {
     ///
     /// Panics if `line_idx` is out of bounds (i.e. `line_idx > len_lines()`).
     #[inline]
+    #[must_use]
     pub fn line_to_char(&self, line_idx: usize) -> usize {
         self.try_line_to_char(line_idx).unwrap()
     }
@@ -775,6 +790,7 @@ impl Rope {
     ///
     /// Panics if `byte_idx` is out of bounds (i.e. `byte_idx >= len_bytes()`).
     #[inline]
+    #[must_use]
     pub fn byte(&self, byte_idx: usize) -> u8 {
         // Bounds check
         if let Some(out) = self.get_byte(byte_idx) {
@@ -796,6 +812,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx >= len_chars()`).
     #[inline]
+    #[must_use]
     pub fn char(&self, char_idx: usize) -> char {
         if let Some(out) = self.get_char(char_idx) {
             out
@@ -818,6 +835,7 @@ impl Rope {
     ///
     /// Panics if `line_idx` is out of bounds (i.e. `line_idx >= len_lines()`).
     #[inline]
+    #[must_use]
     pub fn line(&self, line_idx: usize) -> RopeSlice<'_> {
         if let Some(out) = self.get_line(line_idx) {
             out
@@ -847,6 +865,7 @@ impl Rope {
     ///
     /// Panics if `byte_idx` is out of bounds (i.e. `byte_idx > len_bytes()`).
     #[inline]
+    #[must_use]
     pub fn chunk_at_byte(&self, byte_idx: usize) -> (&str, usize, usize, usize) {
         // Bounds check
         if let Some(out) = self.get_chunk_at_byte(byte_idx) {
@@ -877,6 +896,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
+    #[must_use]
     pub fn chunk_at_char(&self, char_idx: usize) -> (&str, usize, usize, usize) {
         if let Some(out) = self.get_chunk_at_char(char_idx) {
             out
@@ -909,6 +929,7 @@ impl Rope {
     ///
     /// Panics if `line_break_idx` is out of bounds (i.e. `line_break_idx > len_lines()`).
     #[inline]
+    #[must_use]
     pub fn chunk_at_line_break(&self, line_break_idx: usize) -> (&str, usize, usize, usize) {
         if let Some(out) = self.get_chunk_at_line_break(line_break_idx) {
             out
@@ -981,6 +1002,7 @@ impl Rope {
     ///
     /// Runs in O(log N) time.
     #[inline]
+    #[must_use]
     pub fn bytes(&self) -> Bytes<'_> {
         Bytes::new(&self.root)
     }
@@ -997,6 +1019,7 @@ impl Rope {
     ///
     /// Panics if `byte_idx` is out of bounds (i.e. `byte_idx > len_bytes()`).
     #[inline]
+    #[must_use]
     pub fn bytes_at(&self, byte_idx: usize) -> Bytes<'_> {
         if let Some(out) = self.get_bytes_at(byte_idx) {
             out
@@ -1013,6 +1036,7 @@ impl Rope {
     ///
     /// Runs in O(log N) time.
     #[inline]
+    #[must_use]
     pub fn chars(&self) -> Chars<'_> {
         Chars::new(&self.root)
     }
@@ -1029,6 +1053,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
+    #[must_use]
     pub fn chars_at(&self, char_idx: usize) -> Chars<'_> {
         if let Some(out) = self.get_chars_at(char_idx) {
             out
@@ -1045,6 +1070,7 @@ impl Rope {
     ///
     /// Runs in O(log N) time.
     #[inline]
+    #[must_use]
     pub fn lines(&self) -> Lines<'_> {
         Lines::new(&self.root)
     }
@@ -1061,6 +1087,7 @@ impl Rope {
     ///
     /// Panics if `line_idx` is out of bounds (i.e. `line_idx > len_lines()`).
     #[inline]
+    #[must_use]
     pub fn lines_at(&self, line_idx: usize) -> Lines<'_> {
         if let Some(out) = self.get_lines_at(line_idx) {
             out
@@ -1077,6 +1104,7 @@ impl Rope {
     ///
     /// Runs in O(log N) time.
     #[inline]
+    #[must_use]
     pub fn chunks(&self) -> Chunks<'_> {
         Chunks::new(&self.root)
     }
@@ -1099,6 +1127,7 @@ impl Rope {
     ///
     /// Panics if `byte_idx` is out of bounds (i.e. `byte_idx > len_bytes()`).
     #[inline]
+    #[must_use]
     pub fn chunks_at_byte(&self, byte_idx: usize) -> (Chunks<'_>, usize, usize, usize) {
         if let Some(out) = self.get_chunks_at_byte(byte_idx) {
             out
@@ -1129,6 +1158,7 @@ impl Rope {
     ///
     /// Panics if `char_idx` is out of bounds (i.e. `char_idx > len_chars()`).
     #[inline]
+    #[must_use]
     pub fn chunks_at_char(&self, char_idx: usize) -> (Chunks<'_>, usize, usize, usize) {
         if let Some(out) = self.get_chunks_at_char(char_idx) {
             out
@@ -1163,6 +1193,7 @@ impl Rope {
     ///
     /// Panics if `line_break_idx` is out of bounds (i.e. `line_break_idx > len_lines()`).
     #[inline]
+    #[must_use]
     pub fn chunks_at_line_break(&self, line_break_idx: usize) -> (Chunks<'_>, usize, usize, usize) {
         if let Some(out) = self.get_chunks_at_line_break(line_break_idx) {
             out
@@ -1192,7 +1223,8 @@ impl Rope {
     ///
     /// Runs in O(1) time.
     #[inline]
-    pub fn is_instance(&self, other: &Rope) -> bool {
+    #[must_use]
+    pub fn is_instance(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.root, &other.root)
     }
 
@@ -1289,7 +1321,7 @@ impl Rope {
             // revisiting from time to time as Ropey evolves.
             if text.len() > MAX_BYTES * 6 {
                 // Case #1: very large text, build rope and splice it in.
-                let text_rope = Rope::from_str(text);
+                let text_rope = Self::from_str(text);
                 let right = self.split_off(char_idx);
                 self.append(text_rope);
                 self.append(right);
@@ -1382,15 +1414,15 @@ impl Rope {
         if char_idx <= self.len_chars() {
             if char_idx == 0 {
                 // Special case 1
-                let mut new_rope = Rope::new();
+                let mut new_rope = Self::new();
                 std::mem::swap(self, &mut new_rope);
                 Ok(new_rope)
             } else if char_idx == self.len_chars() {
                 // Special case 2
-                Ok(Rope::new())
+                Ok(Self::new())
             } else {
                 // Do the split
-                let mut new_rope = Rope {
+                let mut new_rope = Self {
                     root: Arc::new(Arc::make_mut(&mut self.root).split(char_idx)),
                 };
 
@@ -1524,6 +1556,7 @@ impl Rope {
 
     /// Non-panicking version of [`byte()`](Rope::byte).
     #[inline]
+    #[must_use]
     pub fn get_byte(&self, byte_idx: usize) -> Option<u8> {
         // Bounds check
         if byte_idx < self.len_bytes() {
@@ -1537,6 +1570,7 @@ impl Rope {
 
     /// Non-panicking version of [`char()`](Rope::char).
     #[inline]
+    #[must_use]
     pub fn get_char(&self, char_idx: usize) -> Option<char> {
         // Bounds check
         if char_idx < self.len_chars() {
@@ -1550,6 +1584,7 @@ impl Rope {
 
     /// Non-panicking version of [`line()`](Rope::line).
     #[inline]
+    #[must_use]
     pub fn get_line(&self, line_idx: usize) -> Option<RopeSlice<'_>> {
         use crate::slice::RSEnum;
         use crate::str_utils::{count_chars, count_utf16_surrogates};
@@ -1567,7 +1602,7 @@ impl Rope {
                     text: text2,
                     char_count: count_chars(text2) as Count,
                     utf16_surrogate_count: count_utf16_surrogates(text2) as Count,
-                    line_break_count: if line_idx == (len_lines - 1) { 0 } else { 1 },
+                    line_break_count: u64::from(line_idx != (len_lines - 1)),
                 }))
             } else {
                 let start = c1 + line_to_char_idx(chunk_1, line_idx - l1);
@@ -1581,6 +1616,7 @@ impl Rope {
 
     /// Non-panicking version of [`chunk_at_byte()`](Rope::chunk_at_byte).
     #[inline]
+    #[must_use]
     pub fn get_chunk_at_byte(&self, byte_idx: usize) -> Option<(&str, usize, usize, usize)> {
         // Bounds check
         if byte_idx <= self.len_bytes() {
@@ -1598,6 +1634,7 @@ impl Rope {
 
     /// Non-panicking version of [`chunk_at_char()`](Rope::chunk_at_char).
     #[inline]
+    #[must_use]
     pub fn get_chunk_at_char(&self, char_idx: usize) -> Option<(&str, usize, usize, usize)> {
         // Bounds check
         if char_idx <= self.len_chars() {
@@ -1615,6 +1652,7 @@ impl Rope {
 
     /// Non-panicking version of [`chunk_at_line_break()`](Rope::chunk_at_line_break).
     #[inline]
+    #[must_use]
     pub fn get_chunk_at_line_break(
         &self,
         line_break_idx: usize,
@@ -1668,34 +1706,29 @@ impl Rope {
 
         // Bounds checks.
         match (start_range, end_range) {
-            (Some(s), Some(e)) => {
-                if s > e {
-                    return Err(Error::ByteRangeInvalid(s, e));
-                } else if e > self.len_bytes() {
-                    return Err(Error::ByteRangeOutOfBounds(
-                        start_range,
-                        end_range,
-                        self.len_bytes(),
-                    ));
-                }
+            (Some(s), Some(e)) if s > e => {
+                return Err(Error::ByteRangeInvalid(s, e));
             }
-            (Some(s), None) => {
-                if s > self.len_bytes() {
-                    return Err(Error::ByteRangeOutOfBounds(
-                        start_range,
-                        end_range,
-                        self.len_bytes(),
-                    ));
-                }
+            (Some(_), Some(e)) if e > self.len_bytes() => {
+                return Err(Error::ByteRangeOutOfBounds(
+                    start_range,
+                    end_range,
+                    self.len_bytes(),
+                ));
             }
-            (None, Some(e)) => {
-                if e > self.len_bytes() {
-                    return Err(Error::ByteRangeOutOfBounds(
-                        start_range,
-                        end_range,
-                        self.len_bytes(),
-                    ));
-                }
+            (Some(s), None) if s > self.len_bytes() => {
+                return Err(Error::ByteRangeOutOfBounds(
+                    start_range,
+                    end_range,
+                    self.len_bytes(),
+                ));
+            }
+            (None, Some(e)) if e > self.len_bytes() => {
+                return Err(Error::ByteRangeOutOfBounds(
+                    start_range,
+                    end_range,
+                    self.len_bytes(),
+                ));
             }
             _ => {}
         }
@@ -1716,6 +1749,7 @@ impl Rope {
 
     /// Non-panicking version of [`bytes_at()`](Rope::bytes_at).
     #[inline]
+    #[must_use]
     pub fn get_bytes_at(&self, byte_idx: usize) -> Option<Bytes<'_>> {
         // Bounds check
         if byte_idx <= self.len_bytes() {
@@ -1734,6 +1768,7 @@ impl Rope {
 
     /// Non-panicking version of [`chars_at()`](Rope::chars_at).
     #[inline]
+    #[must_use]
     pub fn get_chars_at(&self, char_idx: usize) -> Option<Chars<'_>> {
         // Bounds check
         if char_idx <= self.len_chars() {
@@ -1752,6 +1787,7 @@ impl Rope {
 
     /// Non-panicking version of [`lines_at()`](Rope::lines_at).
     #[inline]
+    #[must_use]
     pub fn get_lines_at(&self, line_idx: usize) -> Option<Lines<'_>> {
         // Bounds check
         if line_idx <= self.len_lines() {
@@ -1768,6 +1804,7 @@ impl Rope {
 
     /// Non-panicking version of [`chunks_at_byte()`](Rope::chunks_at_byte).
     #[inline]
+    #[must_use]
     pub fn get_chunks_at_byte(&self, byte_idx: usize) -> Option<(Chunks<'_>, usize, usize, usize)> {
         // Bounds check
         if byte_idx <= self.len_bytes() {
@@ -1785,6 +1822,7 @@ impl Rope {
 
     /// Non-panicking version of [`chunks_at_char()`](Rope::chunks_at_char).
     #[inline]
+    #[must_use]
     pub fn get_chunks_at_char(&self, char_idx: usize) -> Option<(Chunks<'_>, usize, usize, usize)> {
         // Bounds check
         if char_idx <= self.len_chars() {
@@ -1802,6 +1840,7 @@ impl Rope {
 
     /// Non-panicking version of [`chunks_at_line_break()`](Rope::chunks_at_line_break).
     #[inline]
+    #[must_use]
     pub fn get_chunks_at_line_break(
         &self,
         line_break_idx: usize,
@@ -1827,21 +1866,21 @@ impl Rope {
 impl<'a> From<&'a str> for Rope {
     #[inline]
     fn from(text: &'a str) -> Self {
-        Rope::from_str(text)
+        Self::from_str(text)
     }
 }
 
 impl<'a> From<std::borrow::Cow<'a, str>> for Rope {
     #[inline]
     fn from(text: std::borrow::Cow<'a, str>) -> Self {
-        Rope::from_str(&text)
+        Self::from_str(&text)
     }
 }
 
 impl From<String> for Rope {
     #[inline]
     fn from(text: String) -> Self {
-        Rope::from_str(&text)
+        Self::from_str(&text)
     }
 }
 
@@ -1857,7 +1896,7 @@ impl<'a> From<RopeSlice<'a>> for Rope {
                 start_info,
                 end_info,
             }) => {
-                let mut rope = Rope {
+                let mut rope = Self {
                     root: Arc::clone(node),
                 };
 
@@ -1884,7 +1923,7 @@ impl<'a> From<RopeSlice<'a>> for Rope {
                 // Return the rope
                 rope
             }
-            RopeSlice(RSEnum::Light { text, .. }) => Rope::from_str(text),
+            RopeSlice(RSEnum::Light { text, .. }) => Self::from_str(text),
         }
     }
 }
@@ -1892,20 +1931,20 @@ impl<'a> From<RopeSlice<'a>> for Rope {
 impl From<Rope> for String {
     #[inline]
     fn from(r: Rope) -> Self {
-        String::from(&r)
+        Self::from(&r)
     }
 }
 
 impl<'a> From<&'a Rope> for String {
     #[inline]
     fn from(r: &'a Rope) -> Self {
-        let mut text = String::with_capacity(r.len_bytes());
+        let mut text = Self::with_capacity(r.len_bytes());
         text.extend(r.chunks());
         text
     }
 }
 
-impl<'a> From<Rope> for std::borrow::Cow<'a, str> {
+impl From<Rope> for std::borrow::Cow<'_, str> {
     #[inline]
     fn from(r: Rope) -> Self {
         std::borrow::Cow::Owned(String::from(r))
@@ -1979,7 +2018,7 @@ impl std::fmt::Display for Rope {
     #[inline]
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         for chunk in self.chunks() {
-            write!(f, "{}", chunk)?
+            write!(f, "{chunk}")?;
         }
         Ok(())
     }
@@ -1994,9 +2033,9 @@ impl std::default::Default for Rope {
 
 impl std::cmp::Eq for Rope {}
 
-impl std::cmp::PartialEq<Rope> for Rope {
+impl std::cmp::PartialEq<Self> for Rope {
     #[inline]
-    fn eq(&self, other: &Rope) -> bool {
+    fn eq(&self, other: &Self) -> bool {
         self.slice(..) == other.slice(..)
     }
 }
@@ -2050,7 +2089,7 @@ impl<'a> std::cmp::PartialEq<std::borrow::Cow<'a, str>> for Rope {
     }
 }
 
-impl<'a> std::cmp::PartialEq<Rope> for std::borrow::Cow<'a, str> {
+impl std::cmp::PartialEq<Rope> for std::borrow::Cow<'_, str> {
     #[inline]
     fn eq(&self, other: &Rope) -> bool {
         **self == other.slice(..)
@@ -2059,21 +2098,21 @@ impl<'a> std::cmp::PartialEq<Rope> for std::borrow::Cow<'a, str> {
 
 impl std::cmp::Ord for Rope {
     #[inline]
-    fn cmp(&self, other: &Rope) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.slice(..).cmp(&other.slice(..))
     }
 }
 
-impl std::cmp::PartialOrd<Rope> for Rope {
+impl std::cmp::PartialOrd<Self> for Rope {
     #[inline]
-    fn partial_cmp(&self, other: &Rope) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl std::hash::Hash for Rope {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.slice(..).hash(state)
+        self.slice(..).hash(state);
     }
 }
 

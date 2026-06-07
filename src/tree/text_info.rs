@@ -3,7 +3,7 @@ use std::ops::{Add, AddAssign, Sub, SubAssign};
 use crate::str_utils::{count_chars, count_line_breaks, count_utf16_surrogates};
 use crate::tree::Count;
 
-#[derive(Debug, Copy, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct TextInfo {
     pub(crate) bytes: Count,
     pub(crate) chars: Count,
@@ -13,8 +13,8 @@ pub struct TextInfo {
 
 impl TextInfo {
     #[inline]
-    pub fn new() -> TextInfo {
-        TextInfo {
+    pub const fn new() -> Self {
+        Self {
             bytes: 0,
             chars: 0,
             utf16_surrogates: 0,
@@ -23,8 +23,8 @@ impl TextInfo {
     }
 
     #[inline]
-    pub fn from_str(text: &str) -> TextInfo {
-        TextInfo {
+    pub fn from_str(text: &str) -> Self {
+        Self {
             bytes: text.len() as Count,
             chars: count_chars(text) as Count,
             utf16_surrogates: count_utf16_surrogates(text) as Count,
@@ -36,8 +36,8 @@ impl TextInfo {
 impl Add for TextInfo {
     type Output = Self;
     #[inline]
-    fn add(self, rhs: TextInfo) -> TextInfo {
-        TextInfo {
+    fn add(self, rhs: Self) -> Self {
+        Self {
             bytes: self.bytes + rhs.bytes,
             chars: self.chars + rhs.chars,
             utf16_surrogates: self.utf16_surrogates + rhs.utf16_surrogates,
@@ -48,7 +48,7 @@ impl Add for TextInfo {
 
 impl AddAssign for TextInfo {
     #[inline]
-    fn add_assign(&mut self, other: TextInfo) {
+    fn add_assign(&mut self, other: Self) {
         *self = *self + other;
     }
 }
@@ -56,8 +56,8 @@ impl AddAssign for TextInfo {
 impl Sub for TextInfo {
     type Output = Self;
     #[inline]
-    fn sub(self, rhs: TextInfo) -> TextInfo {
-        TextInfo {
+    fn sub(self, rhs: Self) -> Self {
+        Self {
             bytes: self.bytes - rhs.bytes,
             chars: self.chars - rhs.chars,
             utf16_surrogates: self.utf16_surrogates - rhs.utf16_surrogates,
@@ -68,7 +68,7 @@ impl Sub for TextInfo {
 
 impl SubAssign for TextInfo {
     #[inline]
-    fn sub_assign(&mut self, other: TextInfo) {
+    fn sub_assign(&mut self, other: Self) {
         *self = *self - other;
     }
 }

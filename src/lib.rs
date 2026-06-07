@@ -306,7 +306,7 @@ impl std::error::Error for Error {
     }
 
     // Deprecated in std.
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         ""
     }
 
@@ -319,64 +319,58 @@ impl std::error::Error for Error {
 impl std::fmt::Debug for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
-            Error::ByteIndexOutOfBounds(index, len) => {
+            Self::ByteIndexOutOfBounds(index, len) => {
                 write!(
                     f,
-                    "Byte index out of bounds: byte index {}, Rope/RopeSlice byte length {}",
-                    index, len
+                    "Byte index out of bounds: byte index {index}, Rope/RopeSlice byte length {len}"
                 )
             }
-            Error::CharIndexOutOfBounds(index, len) => {
+            Self::CharIndexOutOfBounds(index, len) => {
                 write!(
                     f,
-                    "Char index out of bounds: char index {}, Rope/RopeSlice char length {}",
-                    index, len
+                    "Char index out of bounds: char index {index}, Rope/RopeSlice char length {len}"
                 )
             }
-            Error::LineIndexOutOfBounds(index, len) => {
+            Self::LineIndexOutOfBounds(index, len) => {
                 write!(
                     f,
-                    "Line index out of bounds: line index {}, Rope/RopeSlice line count {}",
-                    index, len
+                    "Line index out of bounds: line index {index}, Rope/RopeSlice line count {len}"
                 )
             }
-            Error::Utf16IndexOutOfBounds(index, len) => {
-                write!(f, "Utf16 code-unit index out of bounds: utf16 index {}, Rope/RopeSlice utf16 length {}", index, len)
+            Self::Utf16IndexOutOfBounds(index, len) => {
+                write!(f, "Utf16 code-unit index out of bounds: utf16 index {index}, Rope/RopeSlice utf16 length {len}")
             }
-            Error::ByteIndexNotCharBoundary(index) => {
+            Self::ByteIndexNotCharBoundary(index) => {
                 write!(
                     f,
-                    "Byte index is not a valid char boundary: byte index {}",
-                    index
+                    "Byte index is not a valid char boundary: byte index {index}"
                 )
             }
-            Error::ByteRangeNotCharBoundary(start_idx_opt, end_idx_opt) => {
+            Self::ByteRangeNotCharBoundary(start_idx_opt, end_idx_opt) => {
                 write!(f, "Byte range does not align with char boundaries: range ")?;
                 write_range(f, start_idx_opt, end_idx_opt)
             }
-            Error::ByteRangeInvalid(start_idx, end_idx) => {
+            Self::ByteRangeInvalid(start_idx, end_idx) => {
                 write!(
                     f,
-                    "Invalid byte range {}..{}: start must be <= end",
-                    start_idx, end_idx
+                    "Invalid byte range {start_idx}..{end_idx}: start must be <= end"
                 )
             }
-            Error::CharRangeInvalid(start_idx, end_idx) => {
+            Self::CharRangeInvalid(start_idx, end_idx) => {
                 write!(
                     f,
-                    "Invalid char range {}..{}: start must be <= end",
-                    start_idx, end_idx
+                    "Invalid char range {start_idx}..{end_idx}: start must be <= end",
                 )
             }
-            Error::ByteRangeOutOfBounds(start_idx_opt, end_idx_opt, len) => {
+            Self::ByteRangeOutOfBounds(start_idx_opt, end_idx_opt, len) => {
                 write!(f, "Byte range out of bounds: byte range ")?;
                 write_range(f, start_idx_opt, end_idx_opt)?;
-                write!(f, ", Rope/RopeSlice byte length {}", len)
+                write!(f, ", Rope/RopeSlice byte length {len}")
             }
-            Error::CharRangeOutOfBounds(start_idx_opt, end_idx_opt, len) => {
+            Self::CharRangeOutOfBounds(start_idx_opt, end_idx_opt, len) => {
                 write!(f, "Char range out of bounds: char range ")?;
                 write_range(f, start_idx_opt, end_idx_opt)?;
-                write!(f, ", Rope/RopeSlice char length {}", len)
+                write!(f, ", Rope/RopeSlice char length {len}")
             }
         }
     }
@@ -400,15 +394,15 @@ fn write_range(
         }
 
         (Some(start), None) => {
-            write!(f, "{}..", start)
+            write!(f, "{start}..")
         }
 
         (None, Some(end)) => {
-            write!(f, "..{}", end)
+            write!(f, "..{end}")
         }
 
         (Some(start), Some(end)) => {
-            write!(f, "{}..{}", start, end)
+            write!(f, "{start}..{end}")
         }
     }
 }
@@ -417,7 +411,7 @@ fn write_range(
 // Range handling utilities.
 
 #[inline(always)]
-pub(crate) fn start_bound_to_num(b: Bound<&usize>) -> Option<usize> {
+pub(crate) const fn start_bound_to_num(b: Bound<&usize>) -> Option<usize> {
     match b {
         Bound::Included(n) => Some(*n),
         Bound::Excluded(n) => Some(*n + 1),
@@ -426,7 +420,7 @@ pub(crate) fn start_bound_to_num(b: Bound<&usize>) -> Option<usize> {
 }
 
 #[inline(always)]
-pub(crate) fn end_bound_to_num(b: Bound<&usize>) -> Option<usize> {
+pub(crate) const fn end_bound_to_num(b: Bound<&usize>) -> Option<usize> {
     match b {
         Bound::Included(n) => Some(*n + 1),
         Bound::Excluded(n) => Some(*n),

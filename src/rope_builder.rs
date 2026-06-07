@@ -46,9 +46,10 @@ pub struct RopeBuilder {
 }
 
 impl RopeBuilder {
-    /// Creates a new RopeBuilder, ready for input.
+    /// Creates a new `RopeBuilder`, ready for input.
+    #[must_use]
     pub fn new() -> Self {
-        RopeBuilder {
+        Self {
             stack: {
                 let mut stack = SmallVec::new();
                 stack.push(Arc::new(Node::new()));
@@ -75,6 +76,7 @@ impl RopeBuilder {
     /// Note: this method consumes the builder.  If you want to continue
     /// building other ropes with the same prefix, you can clone the builder
     /// before calling `finish()`.
+    #[must_use]
     pub fn finish(mut self) -> Rope {
         // Append the last leaf
         self.append_internal("", true);
@@ -85,7 +87,7 @@ impl RopeBuilder {
     ///
     /// This avoids the creation and use of the internal buffer.  This is
     /// for internal use only, because the public-facing API has
-    /// Rope::from_str(), which actually uses this for its implementation.
+    /// `Rope::from_str()`, which actually uses this for its implementation.
     pub(crate) fn build_at_once(mut self, chunk: &str) -> Rope {
         self.append_internal(chunk, true);
         self.finish_internal(true)
@@ -111,6 +113,7 @@ impl RopeBuilder {
     /// to the btree invariants. To be used with `_append_chunk()` to
     /// construct ropes with specific chunk boundaries for testing.
     #[doc(hidden)]
+    #[must_use]
     pub fn _finish_no_fix(self) -> Rope {
         self.finish_internal(false)
     }
@@ -217,31 +220,29 @@ impl RopeBuilder {
             if split_idx == text.len() && text.as_bytes()[text.len() - 1] == 0x0D {
                 // Avoid CRLF split.
                 split_idx -= 1;
-            };
+            }
             self.buffer.push_str(&text[..split_idx]);
             return (NextText::UseBuffer, &text[split_idx..]);
         }
+
         // If we don't have enough text for a full chunk.
-        else {
+        if is_last_chunk {
             // If it's our last chunk, wrap it all up!
-            if is_last_chunk {
-                if self.buffer.is_empty() {
-                    return if text.is_empty() {
-                        (NextText::None, "")
-                    } else {
-                        (NextText::String(text), "")
-                    };
+            if self.buffer.is_empty() {
+                return if text.is_empty() {
+                    (NextText::None, "")
                 } else {
-                    self.buffer.push_str(text);
-                    return (NextText::UseBuffer, "");
-                }
+                    (NextText::String(text), "")
+                };
             }
-            // Otherwise, just push to the buffer.
-            else {
-                self.buffer.push_str(text);
-                return (NextText::None, "");
-            }
+
+            self.buffer.push_str(text);
+            return (NextText::UseBuffer, "");
         }
+
+        // Otherwise, just push to the buffer.
+        self.buffer.push_str(text);
+        return (NextText::None, "");
     }
 
     fn append_leaf_node(&mut self, leaf: Arc<Node>) {
@@ -275,16 +276,16 @@ impl RopeBuilder {
                             .children_mut()
                             .push((left.text_info(), left));
                         break;
-                    } else {
-                        // Not enough room to fit a child, so split.
-                        left = Arc::new(Node::Internal(
-                            Arc::make_mut(&mut self.stack[stack_idx as usize])
-                                .children_mut()
-                                .push_split((left.text_info(), left)),
-                        ));
-                        std::mem::swap(&mut left, &mut self.stack[stack_idx as usize]);
-                        stack_idx -= 1;
                     }
+
+                    // Not enough room to fit a child, so split.
+                    left = Arc::new(Node::Internal(
+                        Arc::make_mut(&mut self.stack[stack_idx as usize])
+                            .children_mut()
+                            .push_split((left.text_info(), left)),
+                    ));
+                    std::mem::swap(&mut left, &mut self.stack[stack_idx as usize]);
+                    stack_idx -= 1;
                 }
             }
         }

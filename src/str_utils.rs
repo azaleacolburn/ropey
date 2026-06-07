@@ -29,6 +29,7 @@ pub use self::lines::to_byte_idx as line_to_byte_idx;
 ///
 /// Runs in O(N) time.
 #[inline]
+#[must_use]
 pub fn char_to_line_idx(text: &str, char_idx: usize) -> usize {
     lines::from_byte_idx(text, str_indices::chars::to_byte_idx(text, char_idx))
 }
@@ -41,6 +42,7 @@ pub fn char_to_line_idx(text: &str, char_idx: usize) -> usize {
 ///
 /// Runs in O(N) time.
 #[inline]
+#[must_use]
 pub fn line_to_char_idx(text: &str, line_idx: usize) -> usize {
     str_indices::chars::from_byte_idx(text, lines::to_byte_idx(text, line_idx))
 }

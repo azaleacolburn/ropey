@@ -3,13 +3,13 @@ mod node_children;
 mod node_text;
 mod text_info;
 
-pub(crate) use self::node::Node;
-pub(crate) use self::node_children::NodeChildren;
-pub(crate) use self::node_text::NodeText;
-pub(crate) use self::text_info::TextInfo;
+pub use self::node::Node;
+pub use self::node_children::NodeChildren;
+pub use self::node_text::NodeText;
+pub use self::text_info::TextInfo;
 
 // Type used for storing tree metadata, such as byte and char length.
-pub(crate) type Count = u64;
+pub type Count = u64;
 
 // Real constants used in release builds.
 #[cfg(not(any(test, feature = "small_chunks")))]
